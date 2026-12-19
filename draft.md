@@ -98,56 +98,79 @@ Catatan:
 
 Tabel ini menyimpan detail item dan snapshot produk pesanan, termasuk product_id, product_name, product_color, product_size, product_image, quantity, unit_price, dan line_total. Pertahankan snapshot agar detail pesanan historis tidak bergantung pada katalog yang dapat berubah. product_id memiliki relasi ke trx_products; jangan menghapus tabel produk selama foreign key ini masih digunakan.
 
-### 2.3 Payment Methods — trx_payment (Rencana Tabel Baru)
+### 2.3 Payment Methods — `trx_payment` (Tabel Sudah Dibuat)
 
-Tabel trx_payment belum ditemukan pada pemeriksaan skema Supabase. Tabel ini direncanakan sebagai katalog konfigurasi metode pembayaran yang dapat diaktifkan atau dinonaktifkan tanpa menanam daftar metode langsung di UI.
+Tabel `public.trx_payment` sudah tersedia pada Supabase. Tabel ini menjadi katalog konfigurasi metode pembayaran yang dapat diaktifkan atau dinonaktifkan tanpa menanam daftar metode langsung di UI. Saat audit dokumentasi ini, tabel belum memiliki seed data; belum ada metode pembayaran yang otomatis tersedia untuk pelanggan.
 
-**Usulan struktur awal (belum dibuat di database):**
+**Struktur aktual yang diverifikasi:**
 
-| Field | Type | Description |
-|---|---|---|
-| id | uuid | Primary key |
-| code | text, unique | Kode stabil metode pembayaran, misalnya cash, online_banking, ewallet, qr |
-| name | text | Nama yang ditampilkan kepada pelanggan |
-| description | text/null | Keterangan metode |
-| is_active | boolean | Apakah metode tersedia |
-| sort_order | integer | Urutan tampilan |
-| metadata | jsonb | Konfigurasi non-rahasia yang diperlukan UI |
-| created_at / updated_at | timestamptz | Waktu pencatatan |
+| Field | Type | Null | Default / aturan |
+|---|---|---|---|
+| id | uuid | No | `gen_random_uuid()`, primary key |
+| code | text | No | Unique, tidak boleh kosong |
+| name | text | No | Tidak boleh kosong |
+| description | text | Yes | — |
+| payment_type | text | No | Salah satu `cash`, `online_banking`, `ewallet`, `qr` |
+| is_active | boolean | No | `false` |
+| sort_order | integer | No | `0` |
+| metadata | jsonb | No | `{}`; harus berupa object JSON |
+| created_at | timestamptz | No | `now()` |
+| updated_at | timestamptz | No | `now()` |
 
-Aturan:
-- code harus konsisten dengan nilai payment_method yang diterima backend.
-- Jangan menyimpan nomor kartu, kredensial, secret, atau data pembayaran sensitif dalam metadata.
-- Jangan menganggap baris metode pembayaran sebagai bukti pembayaran telah diterima.
+Constraint dan akses:
+- `code` unik dan tidak kosong; `name` tidak boleh kosong.
+- `payment_type` dibatasi ke `cash`, `online_banking`, `ewallet`, atau `qr`.
+- `metadata` harus berupa JSON object.
+- Index tersedia pada `(is_active, sort_order)`.
+- RLS aktif. Policy `SELECT` untuk `anon` dan `authenticated` hanya mengembalikan baris dengan `is_active = true`.
+- Tidak ada public write policy; perubahan data harus dilakukan melalui jalur backend/admin yang berwenang.
+- `is_active` default `false`, sehingga metode tidak dipublikasikan sebelum sengaja diaktifkan.
+
+Aturan penggunaan:
+- `code` harus konsisten dengan nilai `payment_method` yang diterima backend; `payment_type` mengelompokkan jenis metode dan bukan bukti transaksi berhasil.
+- Jangan menyimpan nomor kartu, kredensial, secret, atau data pembayaran sensitif dalam `metadata`.
 - Status dan verifikasi pembayaran tetap menjadi tanggung jawab backend.
-- Alur seperti Cash Payment dengan pilihan lanjutan Cash on Delivery atau Pay in Store perlu dimodelkan sebagai aturan bisnis yang disepakati; jangan mengubah kontrak trx-orders hanya dari perubahan UI.
+- Alur seperti Cash Payment dengan pilihan lanjutan Cash on Delivery atau Pay in Store perlu dimodelkan sebagai aturan bisnis dan kontrak API yang disepakati. Jangan menganggap sub-opsi tersebut sudah didukung oleh `trx-orders` hanya karena katalog tersedia.
 
-### 2.4 Shipping Methods — trx_shipping (Rencana Tabel Baru)
+### 2.4 Shipping Methods — `trx_shipping` (Tabel Sudah Dibuat)
 
-Tabel trx_shipping belum ditemukan pada pemeriksaan skema Supabase. Tabel ini direncanakan sebagai katalog opsi pengiriman dan biaya.
+Tabel `public.trx_shipping` sudah tersedia pada Supabase sebagai katalog opsi pengiriman dan biaya. Saat audit dokumentasi ini, tabel belum memiliki seed data; belum ada tarif atau layanan pengiriman yang otomatis tersedia untuk pelanggan.
 
-**Usulan struktur awal (belum dibuat di database):**
+**Struktur aktual yang diverifikasi:**
 
-| Field | Type | Description |
-|---|---|---|
-| id | uuid | Primary key |
-| code | text, unique | Kode stabil, misalnya standard atau express |
-| name | text | Nama metode yang ditampilkan |
-| description | text/null | Keterangan layanan |
-| shipping_cost | numeric | Biaya pengiriman |
-| estimated_min_days | integer/null | Estimasi minimum |
-| estimated_max_days | integer/null | Estimasi maksimum |
-| is_active | boolean | Apakah metode tersedia |
-| sort_order | integer | Urutan tampilan |
-| metadata | jsonb | Informasi tambahan non-rahasia |
-| created_at / updated_at | timestamptz | Waktu pencatatan |
+| Field | Type | Null | Default / aturan |
+|---|---|---|---|
+| id | uuid | No | `gen_random_uuid()`, primary key |
+| code | text | No | Unique, tidak boleh kosong |
+| name | text | No | Tidak boleh kosong |
+| description | text | Yes | — |
+| shipping_cost | numeric(12,2) | No | Minimal `0` |
+| currency | text | No | `MYR`; harus 3 huruf kapital |
+| estimated_min_days | integer | Yes | Jika diisi, minimal `0` |
+| estimated_max_days | integer | Yes | Jika diisi, minimal `0` dan tidak boleh lebih kecil dari minimum |
+| is_active | boolean | No | `false` |
+| sort_order | integer | No | `0` |
+| metadata | jsonb | No | `{}`; harus berupa object JSON |
+| created_at | timestamptz | No | `now()` |
+| updated_at | timestamptz | No | `now()` |
 
-Aturan:
-- code harus konsisten dengan nilai shipping_method yang diterima backend.
-- Biaya dari frontend hanya untuk tampilan; backend menghitung ulang biaya final berdasarkan aturan pengiriman yang tepercaya.
-- Simpan biaya pengiriman final pada trx_orders.shipping_cost sebagai snapshot saat pesanan dibuat.
-- Jangan mengasumsikan semua metode tersedia untuk setiap alamat atau jenis pesanan; aturan ketersediaan harus ditentukan backend.
-- Tarif, cakupan wilayah, dan estimasi waktu harus dikonfirmasi sebelum implementasi.
+Constraint dan akses:
+- `code` unik dan tidak kosong; `name` tidak boleh kosong.
+- `shipping_cost` tidak boleh negatif.
+- `currency` harus berupa tiga huruf kapital; default `MYR`.
+- Estimasi hari tidak boleh negatif; nilai maksimum, jika diisi bersama minimum, tidak boleh lebih kecil dari minimum.
+- `metadata` harus berupa JSON object.
+- Index tersedia pada `(is_active, sort_order)`.
+- RLS aktif. Policy `SELECT` untuk `anon` dan `authenticated` hanya mengembalikan baris dengan `is_active = true`.
+- Tidak ada public write policy; perubahan data harus dilakukan melalui jalur backend/admin yang berwenang.
+- `is_active` default `false`, sehingga tarif tidak dipublikasikan sebelum sengaja diaktifkan.
+
+Aturan penggunaan:
+- `code` harus konsisten dengan nilai `shipping_method` yang diterima backend.
+- Biaya yang ditampilkan frontend bukan sumber kebenaran; backend harus menghitung ulang biaya final berdasarkan aturan pengiriman tepercaya.
+- Simpan biaya pengiriman final pada `trx_orders.shipping_cost` sebagai snapshot saat pesanan dibuat.
+- Ketersediaan metode dapat bergantung pada alamat dan jenis pesanan; aturan tersebut harus ditentukan dan divalidasi backend.
+- Tarif, cakupan wilayah, dan estimasi waktu harus dikonfirmasi sebelum data metode diaktifkan.
 
 ### 2.5 LocalStorage Architecture
 
@@ -229,8 +252,8 @@ The frontend should resolve wishlist entries against the latest catalog returned
 | Product source of truth | Supabase PostgreSQL | Retain `trx_products` behind the Edge Function |
 | Orders | Supabase PostgreSQL | Existing `trx_orders` |
 | Order lines | Supabase PostgreSQL | Existing `trx_order_items` |
-| Payment method catalog | Supabase PostgreSQL | Proposed `trx_payment`; not created |
-| Shipping method catalog | Supabase PostgreSQL | Proposed `trx_shipping`; not created |
+| Payment method catalog | Supabase PostgreSQL | Existing `trx_payment`; currently no seed rows |
+| Shipping method catalog | Supabase PostgreSQL | Existing `trx_shipping`; currently no seed rows |
 | Customer UI/session state | LocalStorage | `trx_users` |
 | Shopping cart | LocalStorage | `trx_cart` |
 | Wishlist | LocalStorage | `trx_wishlist` |
@@ -290,7 +313,7 @@ The frontend should resolve wishlist entries against the latest catalog returned
 - Frontend price values are display-only and must not be trusted for checkout.
 - Backend must validate selected product and variant against the authoritative catalog.
 - Backend calculates the final order total.
-- Persist an order-item/product snapshot with the order so historical orders remain readable when the live catalog changes. The exact order-item storage design must be audited and approved; do not assume a table exists.
+- Persist order-item/product snapshots in the existing `trx_order_items` table so historical orders remain readable when the live catalog changes. Preserve its existing relationship to `trx_products`; do not drop or recreate either table without a separately approved migration.
 - Prevent duplicate order submission through backend idempotency.
 - Reject unavailable or invalid variants.
 
@@ -298,8 +321,8 @@ The frontend should resolve wishlist entries against the latest catalog returned
 
 Payment and shipping are separate choices backed by their respective method catalogs:
 
-- Payment options are read from the proposed trx_payment catalog.
-- Shipping options are read from the proposed trx_shipping catalog.
+- Payment options are intended to be read from the existing `trx_payment` catalog; only active rows are publicly readable, and the table currently has no seed rows.
+- Shipping options are intended to be read from the existing `trx_shipping` catalog; only active rows are publicly readable, and the table currently has no seed rows.
 - The selected method codes are submitted to the backend as payment_method and shipping_method.
 - The backend validates that both methods are active and compatible, then recalculates shipping cost and order totals.
 - The order stores the selected method codes and final shipping_cost as a historical snapshot.
@@ -313,6 +336,8 @@ The previously discussed customer flow may include Cash Payment followed by Cash
 - Validate product and variant identifiers against the authoritative catalog.
 - Prevent duplicate order submission.
 - Apply appropriate Row Level Security to order records.
+- Keep payment/shipping catalog rows inactive until their business rules and values are confirmed.
+- Review the existing `trx_products_public_crud` policy: it currently grants `ALL` to `anon` and `authenticated` with unconditional `true` checks. This is a security risk because public clients may be able to write product records. This is an open finding only; no policy change has been made as part of this documentation update.
 - Treat LocalStorage as untrusted client-side data.
 - Never expose privileged credentials in browser code.
 - Do not silently show stale or fabricated catalog data when the Edge Function fails.
@@ -323,9 +348,9 @@ The previously discussed customer flow may include Cash Payment followed by Cash
 - Inspect repository structure.
 - Inspect the `trx-products` Edge Function contract and actual response.
 - Verify the actual `trx_orders` and `trx_order_items` schemas.
-- Confirm requirements and proposed schema for `trx_payment` and `trx_shipping`.
+- Verify the actual `trx_products`, `trx_payment`, and `trx_shipping` schemas, constraints, indexes, and RLS policies.
 - Review existing frontend integration.
-- Identify implementation gaps.
+- Identify implementation gaps and security risks.
 
 ### Phase 2 — Product API Integration
 - Create a reusable product API service.
@@ -341,7 +366,7 @@ The previously discussed customer flow may include Cash Payment followed by Cash
 
 ### Phase 4 — Orders and Checkout
 - Align checkout with actual `trx_orders` and `trx_order_items` schemas.
-- Finalize and separately approve the `trx_payment` and `trx_shipping` table designs before any DDL.
+- Use the existing `trx_payment` and `trx_shipping` tables; do not recreate them. Confirm and approve payment/shipping business rules, seed values, and backend integration before implementation or data changes.
 - Implement backend-authoritative pricing.
 - Implement payment and fulfillment selection.
 - Persist order snapshots and idempotency protection.
@@ -373,8 +398,10 @@ The previously discussed customer flow may include Cash Payment followed by Cash
 
 **Orders:** Existing `trx_orders` and `trx_order_items`; use actual column names and relationships.
 
-**Payment/shipping:** `trx_payment` and `trx_shipping` are proposed tables only; neither was found in the audited schema and neither has been created.
+**Payment/shipping:** `trx_payment` (10 columns) and `trx_shipping` (13 columns) have been created and verified in Supabase. Both have RLS enabled and permit public reads only for active rows; neither has public write policies. Both tables currently have no seed rows, and `is_active` defaults to `false`. Their exact columns, constraints, defaults, indexes, and access rules are documented in Sections 2.3 and 2.4.
+
+**Product security finding:** `trx_products` has RLS enabled, but its existing `trx_products_public_crud` policy grants `ALL` to `anon` and `authenticated` with unconditional `true` checks. This remains unchanged and requires a separate security decision.
 
 **LocalStorage:** `trx_users`, `trx_cart`, `trx_wishlist`.
 
-**Next step:** Review this aligned specification, confirm the business rules for payment/shipping, then separately approve any database migration or implementation.
+**Next step:** Confirm payment/shipping business rules and seed values, reconcile the two-level cash payment flow with the current `trx-orders` API contract, and decide separately whether to remediate the `trx_products` public write policy. Database policy changes, data seeding, Edge Function changes, and deployment each require their own approval.
