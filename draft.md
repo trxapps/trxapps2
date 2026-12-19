@@ -17,7 +17,7 @@ TRX Online Store adalah aplikasi toko online mobile-first dengan desain minimal,
 
 ### 2.1 Product Catalog — Edge Function
 
-Tidak menggunakan tabel database `trx_products`.
+Frontend tidak mengakses tabel trx_products secara langsung. Katalog frontend menggunakan Edge Function berikut sebagai satu-satunya jalur akses API:
 
 Sumber data produk menggunakan endpoint:
 
@@ -63,37 +63,93 @@ Integration rules:
 - Use `image_link` and `additional_image_link` for product images.
 - Apply `sale_price` only when a valid sale period applies.
 - Handle loading, empty, malformed-response, and API-error states.
-- Do not query or create a duplicate product catalog table in the frontend architecture.
+- Frontend hanya memanggil Edge Function; jangan melakukan query langsung ke trx_products dari browser.
+- trx_products tetap merupakan sumber data di sisi database yang dibaca oleh Edge Function. Jangan menghapus atau mengganti tabel ini tanpa rencana migrasi dan persetujuan terpisah.
 
 ### 2.2 Orders — Supabase Database
 
-The order system uses the Supabase table `trx_orders`.
+Gunakan tabel aktual trx_orders dan trx_order_items. Jangan membuat ulang tabel atau mengasumsikan kolom rancangan lama sudah tersedia.
 
-Proposed fields (subject to read-only verification of the actual schema):
+**Kolom penting trx_orders yang terverifikasi pada audit sebelumnya:**
 
 | Field | Type | Description |
 |---|---|---|
 | id | uuid | Primary key |
-| order_number | text | Unique order number |
-| customer_name | text | Customer name |
-| customer_phone | text | Customer phone |
-| customer_email | text/null | Customer email |
-| shipping_address | jsonb | Delivery address |
-| subtotal | numeric | Product subtotal |
-| shipping_fee | numeric | Shipping cost |
-| discount | numeric | Discount amount |
-| total | numeric | Final order total |
-| payment_method | text | Selected payment method |
-| fulfillment_method | text | Delivery or collection method |
-| payment_status | text | Payment status |
-| order_status | text | Order status |
-| notes | text/null | Customer notes |
-| created_at | timestamptz | Creation timestamp |
-| updated_at | timestamptz | Last update timestamp |
+| order_number | text | Nomor pesanan |
+| customer_id / referensi pelanggan | sesuai skema aktual | Identitas pelanggan; verifikasi nama kolom sebelum implementasi |
+| shipping_cost | numeric | Biaya pengiriman |
+| discount_amount | numeric | Nilai diskon |
+| total_amount | numeric | Total pesanan |
+| shipping_method | text | Kode metode pengiriman |
+| payment_method | text | Kode metode pembayaran |
+| shipping_address | text | Alamat pengiriman sesuai skema aktual |
+| idempotency_key | sesuai skema aktual | Pencegahan pesanan duplikat |
+| request_hash | sesuai skema aktual | Validasi konsistensi permintaan |
+| WhatsApp integration fields | sesuai skema aktual | Status/informasi integrasi WhatsApp |
+| created_at / updated_at | timestamptz | Waktu pencatatan |
 
-The final schema must be checked against the actual Supabase database before any migration or implementation. Do not assume these proposed columns already exist.
+Catatan:
+- Daftar di atas adalah ringkasan kolom penting, bukan pengganti introspeksi skema lengkap sebelum coding.
+- Gunakan nama kolom aktual seperti shipping_cost, discount_amount, dan total_amount; jangan memakai alias rancangan lama shipping_fee, discount, atau total.
+- shipping_address saat ini bertipe text, bukan jsonb.
+- API Edge Function trx-orders yang diaudit menerima payment method cash, online_banking, ewallet, atau qr, serta shipping method standard atau express. Perubahan opsi memerlukan penyesuaian dan persetujuan API tersendiri.
 
-### 2.3 LocalStorage Architecture
+**Tabel trx_order_items yang sudah tersedia:**
+
+Tabel ini menyimpan detail item dan snapshot produk pesanan, termasuk product_id, product_name, product_color, product_size, product_image, quantity, unit_price, dan line_total. Pertahankan snapshot agar detail pesanan historis tidak bergantung pada katalog yang dapat berubah. product_id memiliki relasi ke trx_products; jangan menghapus tabel produk selama foreign key ini masih digunakan.
+
+### 2.3 Payment Methods — trx_payment (Rencana Tabel Baru)
+
+Tabel trx_payment belum ditemukan pada pemeriksaan skema Supabase. Tabel ini direncanakan sebagai katalog konfigurasi metode pembayaran yang dapat diaktifkan atau dinonaktifkan tanpa menanam daftar metode langsung di UI.
+
+**Usulan struktur awal (belum dibuat di database):**
+
+| Field | Type | Description |
+|---|---|---|
+| id | uuid | Primary key |
+| code | text, unique | Kode stabil metode pembayaran, misalnya cash, online_banking, ewallet, qr |
+| name | text | Nama yang ditampilkan kepada pelanggan |
+| description | text/null | Keterangan metode |
+| is_active | boolean | Apakah metode tersedia |
+| sort_order | integer | Urutan tampilan |
+| metadata | jsonb | Konfigurasi non-rahasia yang diperlukan UI |
+| created_at / updated_at | timestamptz | Waktu pencatatan |
+
+Aturan:
+- code harus konsisten dengan nilai payment_method yang diterima backend.
+- Jangan menyimpan nomor kartu, kredensial, secret, atau data pembayaran sensitif dalam metadata.
+- Jangan menganggap baris metode pembayaran sebagai bukti pembayaran telah diterima.
+- Status dan verifikasi pembayaran tetap menjadi tanggung jawab backend.
+- Alur seperti Cash Payment dengan pilihan lanjutan Cash on Delivery atau Pay in Store perlu dimodelkan sebagai aturan bisnis yang disepakati; jangan mengubah kontrak trx-orders hanya dari perubahan UI.
+
+### 2.4 Shipping Methods — trx_shipping (Rencana Tabel Baru)
+
+Tabel trx_shipping belum ditemukan pada pemeriksaan skema Supabase. Tabel ini direncanakan sebagai katalog opsi pengiriman dan biaya.
+
+**Usulan struktur awal (belum dibuat di database):**
+
+| Field | Type | Description |
+|---|---|---|
+| id | uuid | Primary key |
+| code | text, unique | Kode stabil, misalnya standard atau express |
+| name | text | Nama metode yang ditampilkan |
+| description | text/null | Keterangan layanan |
+| shipping_cost | numeric | Biaya pengiriman |
+| estimated_min_days | integer/null | Estimasi minimum |
+| estimated_max_days | integer/null | Estimasi maksimum |
+| is_active | boolean | Apakah metode tersedia |
+| sort_order | integer | Urutan tampilan |
+| metadata | jsonb | Informasi tambahan non-rahasia |
+| created_at / updated_at | timestamptz | Waktu pencatatan |
+
+Aturan:
+- code harus konsisten dengan nilai shipping_method yang diterima backend.
+- Biaya dari frontend hanya untuk tampilan; backend menghitung ulang biaya final berdasarkan aturan pengiriman yang tepercaya.
+- Simpan biaya pengiriman final pada trx_orders.shipping_cost sebagai snapshot saat pesanan dibuat.
+- Jangan mengasumsikan semua metode tersedia untuk setiap alamat atau jenis pesanan; aturan ketersediaan harus ditentukan backend.
+- Tarif, cakupan wilayah, dan estimasi waktu harus dikonfirmasi sebelum implementasi.
+
+### 2.5 LocalStorage Architecture
 
 The frontend uses exactly these three browser LocalStorage keys:
 
@@ -165,12 +221,16 @@ The frontend should resolve wishlist entries against the latest catalog returned
 - Treat all LocalStorage content as untrusted client input.
 - Consider a storage schema version and safe migration strategy inside each key's stored value, without changing the key names.
 
-### 2.4 Data Resource Summary
+### 2.6 Data Resource Summary
 
 | Resource | Storage/source | Decision |
 |---|---|---|
-| Product catalog | Supabase Edge Function | Use `trx-products`; no `trx_products` table |
-| Orders | Supabase PostgreSQL | Use `trx_orders` |
+| Product catalog API | Supabase Edge Function | Frontend uses `trx-products` only |
+| Product source of truth | Supabase PostgreSQL | Retain `trx_products` behind the Edge Function |
+| Orders | Supabase PostgreSQL | Existing `trx_orders` |
+| Order lines | Supabase PostgreSQL | Existing `trx_order_items` |
+| Payment method catalog | Supabase PostgreSQL | Proposed `trx_payment`; not created |
+| Shipping method catalog | Supabase PostgreSQL | Proposed `trx_shipping`; not created |
 | Customer UI/session state | LocalStorage | `trx_users` |
 | Shopping cart | LocalStorage | `trx_cart` |
 | Wishlist | LocalStorage | `trx_wishlist` |
@@ -234,15 +294,17 @@ The frontend should resolve wishlist entries against the latest catalog returned
 - Prevent duplicate order submission through backend idempotency.
 - Reject unavailable or invalid variants.
 
-## 5. Payment and Fulfillment
+## 5. Payment and Shipping Flow
 
-Payment method and fulfillment method are separate selections.
+Payment and shipping are separate choices backed by their respective method catalogs:
 
-Example:
-- Payment method: Cash Payment
-- Fulfillment method: Cash on Delivery or Pay in Store
+- Payment options are read from the proposed trx_payment catalog.
+- Shipping options are read from the proposed trx_shipping catalog.
+- The selected method codes are submitted to the backend as payment_method and shipping_method.
+- The backend validates that both methods are active and compatible, then recalculates shipping cost and order totals.
+- The order stores the selected method codes and final shipping_cost as a historical snapshot.
 
-Available fulfillment options must depend on the selected payment method and confirmed business rules.
+The previously discussed customer flow may include Cash Payment followed by Cash on Delivery or Pay in Store. Treat this as a business-rule requirement to reconcile with the currently audited trx-orders contract, which accepts cash, online_banking, ewallet, qr and shipping standard, express. Do not claim those sub-options are already supported until the backend contract is updated and tested with separate approval.
 
 ## 6. Security and Reliability
 
@@ -260,7 +322,8 @@ Available fulfillment options must depend on the selected payment method and con
 ### Phase 1 — Read-only Baseline Audit
 - Inspect repository structure.
 - Inspect the `trx-products` Edge Function contract and actual response.
-- Verify the actual `trx_orders` schema and related order-item storage.
+- Verify the actual `trx_orders` and `trx_order_items` schemas.
+- Confirm requirements and proposed schema for `trx_payment` and `trx_shipping`.
 - Review existing frontend integration.
 - Identify implementation gaps.
 
@@ -277,7 +340,8 @@ Available fulfillment options must depend on the selected payment method and con
 - Add JSON validation, persistence, and safe schema-version handling.
 
 ### Phase 4 — Orders and Checkout
-- Review and finalize the order data model based on actual Supabase schema.
+- Align checkout with actual `trx_orders` and `trx_order_items` schemas.
+- Finalize and separately approve the `trx_payment` and `trx_shipping` table designs before any DDL.
 - Implement backend-authoritative pricing.
 - Implement payment and fulfillment selection.
 - Persist order snapshots and idempotency protection.
@@ -305,10 +369,12 @@ Available fulfillment options must depend on the selected payment method and con
 
 **Status:** Draft — architecture updated.
 
-**Product catalog:** Supabase Edge Function `trx-products`.
+**Product catalog API:** Supabase Edge Function `trx-products`; database source remains `trx_products`.
 
-**Database:** `trx_orders`; actual schema pending verification.
+**Orders:** Existing `trx_orders` and `trx_order_items`; use actual column names and relationships.
+
+**Payment/shipping:** `trx_payment` and `trx_shipping` are proposed tables only; neither was found in the audited schema and neither has been created.
 
 **LocalStorage:** `trx_users`, `trx_cart`, `trx_wishlist`.
 
-**Next step:** Read-only audit of the repository, Edge Function response, and actual `trx_orders` schema before implementation.
+**Next step:** Review this aligned specification, confirm the business rules for payment/shipping, then separately approve any database migration or implementation.
